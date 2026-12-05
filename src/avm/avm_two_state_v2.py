@@ -158,7 +158,7 @@ def get_largest_component_size(adj_matrix):
 # ============================================================================
 
 @njit
-def rewire(nodes, adj_matrix, opinions, directed=False, search='global', force_replacement=True, homo_prob=1.0):
+def rewire(nodes, adj_matrix, opinions, directed=False, search='global', force_replacement=True, homo_prob=1.0, alpha=1.0):
     """
     Main rewiring function that dispatches to appropriate implementation.
     
@@ -170,16 +170,19 @@ def rewire(nodes, adj_matrix, opinions, directed=False, search='global', force_r
         adj_matrix (np.ndarray): Adjacency matrix of the network.
         opinions (np.ndarray): Array of opinion values for each node.
         directed (bool): Whether to use directed or undirected rewiring.
-        search (str): Search strategy - 'global' or 'local'.
+        search (str): Search strategy - 'global', 'local' or 'community'.
         force_replacement (bool): Whether to force rewiring regardless of satisfaction.
         homo_prob (float): Homophily probability for rewiring (undirected only).
+        alpha (float): Common-neighbour interpolation weight for 'community'
+            (weight = (1-alpha) + alpha*|N(i) cap N(t)|). alpha=1 -> pure
+            common-neighbour. Ignored for other search modes.
     
     Returns:
         tuple: (edges_to_remove, edges_to_add) as arrays of edge coordinates.
     """
     i = nodes[np.random.randint(len(nodes))]
     if directed == False:
-        edge_to_remove, edge_to_add = rewire_single_u(i, adj_matrix, opinions, search, force_replacement, homo_prob)
+        edge_to_remove, edge_to_add = rewire_single_u(i, adj_matrix, opinions, search, force_replacement, homo_prob, alpha)
     else:
         edge_to_remove, edge_to_add = rewire_single_d(i, adj_matrix, opinions, search, force_replacement)
     return edge_to_remove, edge_to_add
@@ -281,7 +284,7 @@ def rewire_single_d(i, adj_matrix, opinions, search='global', force_replacement=
     return edges_to_remove, edges_to_add
 
 @njit
-def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=True, homo_prob=0.0):
+def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=True, homo_prob=0.0, alpha=1.0):
     """
     Undirected rewiring for node i with probabilistic homophily (Numba-compatible).
 
@@ -289,9 +292,12 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
         i (int): Node to rewire.
         adj_matrix (np.ndarray): Adjacency matrix.
         opinions (np.ndarray): Array of opinions for each node.
-        search (str): 'global' or 'local' search strategy.
+        search (str): 'global', 'local' or 'community' search strategy.
         force_replacement (bool): Force rewiring even if opinions match.
         homo_prob (float): Probability of rewiring to a node with the same opinion.
+        alpha (float): Common-neighbour interpolation weight for 'community'
+            (weight = (1-alpha) + alpha*|N(i) cap N(t)|). alpha=1 -> pure
+            common-neighbour. Ignored for other search modes.
 
     Returns:
         tuple: (edges_to_remove, edges_to_add)
@@ -326,9 +332,11 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
     mask[i] = False
     non_neighbors = all_nodes[mask]
 
-    # Candidate pools
+    # Candidate pools and (for community) per-candidate weights
     candidates_same = np.empty(0, dtype=np.int32)
     candidates_diff = np.empty(0, dtype=np.int32)
+    weights_same = np.empty(0, dtype=np.float64)
+    weights_diff = np.empty(0, dtype=np.float64)
 
     if search == 'global':
         same_tmp = []
@@ -342,8 +350,6 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
             candidates_same = np.array(same_tmp, dtype=np.int32)
         if len(diff_tmp) > 0:
             candidates_diff = np.array(diff_tmp, dtype=np.int32)
-
-
 
     elif search == 'local':
         same_tmp = []
@@ -361,18 +367,51 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
         if len(diff_tmp) > 0:
             candidates_diff = np.array(diff_tmp, dtype=np.int32)
 
+    elif search == 'community':
+        # Weight each non-neighbour t by (1-alpha) + alpha*|N(i) cap N(t)|.
+        # alpha=1 -> pure common-neighbour (community) bias.
+        same_tmp = []
+        diff_tmp = []
+        same_w_tmp = []
+        diff_w_tmp = []
+        for node in non_neighbors:
+            w = 0.0
+            for nb in current_neighbors:
+                if adj_matrix[nb, node] == 1:
+                    w += 1.0
+            w = (1.0 - alpha) + alpha * w
+            if opinions[node] == target_opinion:
+                same_tmp.append(node)
+                same_w_tmp.append(w)
+            else:
+                diff_tmp.append(node)
+                diff_w_tmp.append(w)
+        if len(same_tmp) > 0:
+            candidates_same = np.array(same_tmp, dtype=np.int32)
+            weights_same = np.array(same_w_tmp, dtype=np.float64)
+        if len(diff_tmp) > 0:
+            candidates_diff = np.array(diff_tmp, dtype=np.int32)
+            weights_diff = np.array(diff_w_tmp, dtype=np.float64)
+
     else:
         return edges_to_remove, edges_to_add  # invalid search type
 
-    # Choose pool (homophily)
+    # Choose pool (homophily), tracking the matching weight array
     if np.random.rand() < homo_prob:
         candidates = candidates_same
+        weights = weights_same
     else:
         candidates = candidates_diff
+        weights = weights_diff
 
     # fallback if empty
     if len(candidates) == 0:
-        candidates = candidates_diff if len(candidates_same) == 0 else candidates_same
+        if len(candidates_same) == 0:
+            candidates = candidates_diff
+            weights = weights_diff
+        else:
+            candidates = candidates_same
+            weights = weights_same
         if len(candidates) == 0:
             return edges_to_remove, edges_to_add
 
@@ -395,7 +434,25 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
     edges_to_remove[1, 1] = i
 
     # Select edge to add
-    new_node = candidates[np.random.randint(len(candidates))]
+    if search == 'community' and len(candidates) > 1:
+        # Weighted sampling proportional to common-neighbour weight.
+        total = 0.0
+        for wi in range(len(weights)):
+            total += weights[wi]
+        if total > 0.0:
+            r = np.random.rand() * total
+            acc = 0.0
+            new_node = candidates[len(candidates) - 1]
+            for wi in range(len(candidates)):
+                acc += weights[wi]
+                if r < acc:
+                    new_node = candidates[wi]
+                    break
+        else:
+            # all weights zero (e.g. no shared neighbours): fall back to uniform
+            new_node = candidates[np.random.randint(len(candidates))]
+    else:
+        new_node = candidates[np.random.randint(len(candidates))]
     if adj_matrix[i, new_node] == 0 and adj_matrix[new_node, i] == 0:
         edges_to_add[0, 0] = i
         edges_to_add[0, 1] = new_node
@@ -1135,7 +1192,8 @@ def calculate_magnetization(opinions):
 
 @njit
 def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0, 
-                directed=False, force_replacement=True, track=True, ignore=False, n_steps=1000, homo_prob=1.0):
+                directed=False, force_replacement=True, track=True, ignore=False, n_steps=1000, homo_prob=1.0,
+                conv_check_interval=100, alpha=1.0):
     """
     Main implementation of the Adaptive Voter Model (AVM) with comprehensive metrics.
     
@@ -1153,7 +1211,7 @@ def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0
         adj_matrix (np.ndarray): Adjacency matrix of the network.
         opinions_init (np.ndarray): Initial opinion values for each node.
         steps (int): Maximum number of Monte Carlo simulation steps.
-        search (str): Rewiring strategy - 'global' or 'local' search for new connections.
+        search (str): Rewiring strategy - 'global', 'local' or 'community' search for new connections.
         phi (float): Probability of rewiring vs. opinion update (range [0,1]).
         directed (bool): Whether the network is directed.
         force_replacement (bool): Whether to force rewiring even when satisfied.
@@ -1161,6 +1219,11 @@ def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0
         ignore (bool): Whether to exclude isolated nodes from component measures.
         n_steps (int): Interval between metric measurements (affects resolution).
         homo_prob (float): Homophily probability for rewiring (range [0,1]).
+        conv_check_interval (int): Check convergence every this many steps
+            (reduces the O(N^2) convergence scan cost; 1 = every step).
+        alpha (float): Common-neighbour interpolation weight for 'community'
+            (weight = (1-alpha) + alpha*|N(i) cap N(t)|). alpha=1 -> pure
+            common-neighbour. Ignored for 'global'/'local'.
         
     Returns:
         tuple: Comprehensive simulation results including:
@@ -1244,7 +1307,7 @@ def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0
         else:
             edges_to_remove, edges_to_add = rewire(
                 np.arange(num_agents), adj_matrix, opinions, 
-                directed, search, force_replacement, homo_prob
+                directed, search, force_replacement, homo_prob, alpha
             )
             # Update adjacency matrix
             for idx in range(edges_to_remove.shape[0]):
@@ -1303,18 +1366,21 @@ def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0
             
             measurement_idx += 1
         
-        # Check for convergence
-        if int(phi) == 1 and search == 'local':
-            converged = check_convergence_phi1(adj_matrix, opinions)
-        else:
-            converged = True
-            for u in range(num_agents):
-                for v in range(num_agents):
-                    if adj_matrix[u, v] == 1 and opinions[u] != opinions[v]:
-                        converged = False
+        # Check for convergence (gated by conv_check_interval to avoid the
+        # O(N^2) scan on every step; 1 reproduces per-step checking)
+        converged = False
+        if conv_check_interval <= 1 or t % conv_check_interval == 0:
+            if int(phi) == 1 and search == 'local':
+                converged = check_convergence_phi1(adj_matrix, opinions)
+            else:
+                converged = True
+                for u in range(num_agents):
+                    for v in range(num_agents):
+                        if adj_matrix[u, v] == 1 and opinions[u] != opinions[v]:
+                            converged = False
+                            break
+                    if not converged:
                         break
-                if not converged:
-                    break
         
         if converged:
             convergence_time = float(t) / num_agents

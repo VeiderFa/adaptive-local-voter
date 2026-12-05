@@ -58,6 +58,7 @@ def process_single_run_enhanced(
     force_val=True,
     ignore=True,
     n_steps=100,
+    alpha=1.0,
 ):
     """Run one simulation with comprehensive metric tracking."""
     graph_initial = build_graph(graph_type, num_agents, k_val)
@@ -76,6 +77,7 @@ def process_single_run_enhanced(
         graph_adj_matrix, opinions_init,
         steps_val, search_val, phi_i, directed_val, force_val,
         track=True, ignore=ignore, n_steps=n_steps, homo_prob=homo_val,
+        conv_check_interval=n_steps, alpha=alpha,
     )
 
     (magnetization_diff, adj_matrix_final, opinions_final, convergence_time,
@@ -127,6 +129,7 @@ def process_sweep_aggregation(
     phi_i, homo_i, search_val, num_run, k_val,
     graph_type="WS", num_agents=100, steps_val=1_000_000,
     directed_val=False, force_val=True, ignore=True, n_steps=100,
+    alpha=1.0,
 ):
     """Aggregate ``num_run`` realisations for one (phi, homo, search, k)."""
     print(f"Running simulation for phi={phi_i}, homo_prop={homo_i}, k={k_val}")
@@ -134,6 +137,7 @@ def process_sweep_aggregation(
         process_single_run_enhanced(
             run_idx, phi_i, search_val, k_val, homo_i, graph_type,
             num_agents, steps_val, directed_val, force_val, ignore, n_steps,
+            alpha=alpha,
         )
         for run_idx in range(num_run)
     ]
@@ -200,6 +204,14 @@ def process_sweep_aggregation(
     return stats
 
 
+def _atomic_pickle_dump(obj, path):
+    """Write ``obj`` to ``path`` atomically (tmp file + ``os.replace``)."""
+    tmp = path + ".tmp"
+    with open(tmp, "wb") as f:
+        pickle.dump(obj, f)
+    os.replace(tmp, path)
+
+
 def run_sweep(
     graph_type="WS",
     out_dir=".",
@@ -213,36 +225,64 @@ def run_sweep(
     directed_val=False,
     force_val=True,
     ignore=True,
-    search_val_list=("global", "local"),
+    search_val_list=("global", "local", "community"),
     n_jobs=5,
     seed=None,
+    alpha=1.0,
+    skip_pure_searches=("community",),
+    resume=True,
 ):
-    """Run the full parameter sweep and write per-strategy ``.pkl`` files."""
+    """Run the full parameter sweep and write per-strategy ``.pkl`` files.
+
+    ``skip_pure_searches`` lists strategies for which the pure-rewiring endpoint
+    (``phi = 1.0``) is skipped. By default community rewiring omits ``p = 1``;
+    global/local keep the full grid. Each strategy's pkl stores its own
+    ``phi_list`` so downstream plotting stays consistent.
+
+    Crash safety: results are checkpointed per (strategy, k, homo) into
+    ``<out_dir>/checkpoints/*.pkl`` with atomic writes. Rerunning with
+    ``resume=True`` (default) skips completed checkpoints, so an interrupted
+    sweep can be restarted without losing finished cells.
+    """
     if seed is not None:
         np.random.seed(seed)
     os.makedirs(out_dir, exist_ok=True)
+    ckpt_dir = os.path.join(out_dir, "checkpoints")
+    os.makedirs(ckpt_dir, exist_ok=True)
     results_enhanced = {}
 
     for search_val in search_val_list:
         results_enhanced[search_val] = {}
+        phi_vals = [
+            p for p in phi_list
+            if not (search_val in skip_pure_searches and p == 1.0)
+        ]
+        strategy_cells = {}
         for k_val in k_val_list:
-            print(f"\n{'=' * 60}")
-            print(f"Comprehensive sweep: search={search_val}, k={k_val}")
-            print(f"{'=' * 60}")
-            param_combinations = [(phi_i, homo_i) for phi_i in phi_list for homo_i in homo_list]
-            sweep_results = Parallel(n_jobs=n_jobs)(
-                delayed(process_sweep_aggregation)(
-                    phi_i, homo_i, search_val, num_run, k_val, graph_type,
-                    num_agents, steps_val, directed_val, force_val, ignore, n_steps,
-                )
-                for phi_i, homo_i in param_combinations
-            )
-
-            results_enhanced[search_val][k_val] = {}
             for homo_i in homo_list:
-                homo_results = [r for r in sweep_results if r["homo_i"] == homo_i]
-                results_enhanced[search_val][k_val][homo_i] = {
-                    "phi_list": list(phi_list),
+                ckpt_path = os.path.join(
+                    ckpt_dir, f"{search_val}_k{k_val}_h{homo_i}_n{num_agents}.pkl"
+                )
+                if resume and os.path.exists(ckpt_path):
+                    with open(ckpt_path, "rb") as f:
+                        strategy_cells[(k_val, homo_i)] = pickle.load(f)
+                    print(f"[checkpoint] loaded {ckpt_path}")
+                    continue
+                print(f"\n{'=' * 60}")
+                print(f"Comprehensive sweep: search={search_val}, k={k_val}, homo={homo_i}")
+                print(f"{'=' * 60}")
+                sweep_results = Parallel(n_jobs=n_jobs)(
+                    delayed(process_sweep_aggregation)(
+                        phi_i, homo_i, search_val, num_run, k_val, graph_type,
+                        num_agents, steps_val, directed_val, force_val, ignore, n_steps,
+                        alpha=alpha,
+                    )
+                    for phi_i in phi_vals
+                )
+
+                homo_results = sweep_results
+                entry = {
+                    "phi_list": list(phi_vals),
                     "homo_val": homo_i,
                     "convergence_probability": np.array([r["convergence_probability"] for r in homo_results]),
                     "avg_convergence_times": np.array([r["avg_convergence_time"] for r in homo_results]),
@@ -285,10 +325,17 @@ def run_sweep(
                     "avg_final_homophily_dist": {r["phi_i"]: r["avg_final_homophily_dist"] for r in homo_results},
                     "std_final_homophily_dist": {r["phi_i"]: r["std_final_homophily_dist"] for r in homo_results},
                 }
+                _atomic_pickle_dump(entry, ckpt_path)
+                strategy_cells[(k_val, homo_i)] = entry
+                print(f"[checkpoint] saved {ckpt_path}")
+
+        for k_val in k_val_list:
+            results_enhanced[search_val][k_val] = {}
+            for homo_i in homo_list:
+                results_enhanced[search_val][k_val][homo_i] = strategy_cells[(k_val, homo_i)]
 
         results_filename = os.path.join(out_dir, f"results_{search_val}_enhanced_sweep_n{num_agents}.pkl")
-        with open(results_filename, "wb") as f:
-            pickle.dump(results_enhanced[search_val], f)
+        _atomic_pickle_dump(results_enhanced[search_val], results_filename)
         print(f"Saved {results_filename}")
 
     return results_enhanced

@@ -37,6 +37,12 @@ def main():
     ap.add_argument("--n-jobs", type=int, default=5)
     ap.add_argument("--seed", type=int, default=None,
                     help="optional RNG seed; the paper run was unseeded")
+    ap.add_argument("--alpha", type=float, default=1.0,
+                    help="common-neighbour weight for community rewiring (default 1.0)")
+    ap.add_argument("--search-list", nargs="+", default=["global", "local", "community"],
+                    help="rewiring strategies to sweep")
+    ap.add_argument("--skip-pure", nargs="+", default=["community"],
+                    help="strategies for which the pure-rewiring endpoint phi=1.0 is skipped")
     ap.add_argument("--quick", action="store_true",
                     help="small/fast configuration for smoke testing")
     args = ap.parse_args()
@@ -54,7 +60,13 @@ def main():
             n_steps=args.n_steps, n_jobs=args.n_jobs,
         )
 
-    run_sweep(graph_type=args.graph_type, out_dir=args.out, seed=args.seed, **kwargs)
+    run_sweep(
+        graph_type=args.graph_type, out_dir=args.out, seed=args.seed,
+        alpha=args.alpha,
+        search_val_list=tuple(args.search_list),
+        skip_pure_searches=tuple(args.skip_pure),
+        **kwargs,
+    )
     print(f"\nSaved results to {args.out}")
 
 
