@@ -17,6 +17,7 @@ notebooks/**/*.executed.ipynb
 data/**/*.pkl
 data/**/*.pdf
 data/**/*.png
+data/*.log
 
 # Regenerated figures (canonical reference figures are committed in figures/)
 figures/_generated/
