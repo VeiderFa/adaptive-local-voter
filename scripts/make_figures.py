@@ -61,15 +61,20 @@ MANUSCRIPT_FIGURES = {
 }
 
 
-def load_results(data_dir):
-    def _load(name):
-        with open(os.path.join(data_dir, name), "rb") as f:
-            return pickle.load(f)
-
-    return (
-        _load("results_global_enhanced_sweep_n100.pkl"),
-        _load("results_local_enhanced_sweep_n100.pkl"),
-    )
+def load_results(data_dir, num_agents=100):
+    """Load every available per-strategy pkl and return a ``{strategy: data}`` dict."""
+    results = {}
+    for strategy in ("global", "local", "community"):
+        name = f"results_{strategy}_enhanced_sweep_n{num_agents}.pkl"
+        path = os.path.join(data_dir, name)
+        if os.path.exists(path):
+            with open(path, "rb") as f:
+                results[strategy] = pickle.load(f)
+    if "global" not in results:
+        raise SystemExit(
+            f"missing results_global_enhanced_sweep_n{num_agents}.pkl in {data_dir}"
+        )
+    return results
 
 
 def infer_grid(results_global):
@@ -92,12 +97,13 @@ def main():
     ap.add_argument("--steps", type=int, default=1_000_000)
     ap.add_argument("--heatmap-start-letter", type=int, default=0,
                     help="offset for heatmap panel letters (0 -> (a)-(d), 4 -> (e)-(h))")
+    ap.add_argument("--label-offset", type=int, default=0,
+                    help="offset for sub-panel letters in homophily/degree/echo figures")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
-    results_global, results_local = load_results(args.data_dir)
-    k_list, homo_list, phi_list = infer_grid(results_global)
-    results = {"global": results_global, "local": results_local}
+    results = load_results(args.data_dir, args.num_agents)
+    k_list, homo_list, phi_list = infer_grid(results["global"])
 
     requested = (
         ["homophily", "degree", "echo", "heatmaps"]
@@ -112,20 +118,20 @@ def main():
                 plots.plot_homophily_polarization_echo_chambers(
                     results, network_type=args.network, out_dir=args.out,
                     num_agents=args.num_agents, n_steps=args.n_steps,
-                    steps_val=args.steps, **cfg,
+                    steps_val=args.steps, label_offset=args.label_offset, **cfg,
                 )
             elif fam == "degree":
                 plots.plot_combined_degree_distributions(
-                    results_global, results_local, phi_list=phi_list,
+                    results, phi_values=[0.0, 0.3, 0.5, 1.0],
                     num_agents=args.num_agents, out_dir=args.out,
-                    network_type=args.network, phi_values=[0.0, 0.3, 0.5, 1.0],
-                    log_x=False, log_y=True, **cfg,
+                    network_type=args.network, log_x=False, log_y=True,
+                    label_offset=args.label_offset, **cfg,
                 )
             elif fam == "echo":
                 plots.plot_echo_chamber_distribution(
-                    results_global, results_local, output_dir=args.out,
+                    results, output_dir=args.out,
                     network_type=args.network, num_agents=args.num_agents,
-                    isolated=False, **cfg,
+                    isolated=False, label_offset=args.label_offset, **cfg,
                 )
             elif fam == "heatmaps":
                 plots.plot_heatmaps(
