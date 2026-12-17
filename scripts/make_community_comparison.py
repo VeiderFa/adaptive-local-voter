@@ -14,6 +14,7 @@ half-width); see ``_s1_stats``.
 """
 from __future__ import annotations
 
+import argparse
 import os
 import pickle
 
@@ -23,8 +24,9 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-DATA = "/home/beany/Documents/PhD/avm_release_staging/release_repo/data"
-OUT = "/home/beany/Documents/PhD/avm_release_staging/release_prep/manuscript_npj"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, "data")
+OUT = os.path.join(ROOT, "figures")
 N = 100
 K = 4
 HOMO = 1.0
@@ -38,6 +40,11 @@ NET_COLORS = {
     "BA": ["#a1d99b", "#31a354", "#00441b"],  # green family
 }
 STRATEGY_STYLE = {"global": ("-", "o"), "community": ("--", "s"), "local": (":", "^")}
+STRATEGY_NAME = {
+    "global": "random",
+    "community": "structural-similarity",
+    "local": "social",
+}
 
 
 def _load(net, strategy):
@@ -70,13 +77,20 @@ def _s1_stats(cell, phi):
 
 
 def main():
+    global DATA, OUT
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--data-dir", default=DATA, help="directory containing Sweep_<NET> folders")
+    ap.add_argument("--out", default=OUT, help="output directory")
+    args = ap.parse_args()
+    DATA, OUT = args.data_dir, args.out
+    os.makedirs(OUT, exist_ok=True)
     fig, axs = plt.subplots(1, 2, figsize=(15, 6))
     handles, labels = [], []
 
     for net in NETWORKS:
         for si, strategy in enumerate(STRATEGIES):
             cell = _load(net, strategy)[K][HOMO]
-            phis = list(cell["phi_list"])
+            phis = [p for p in cell["phi_list"] if p <= 0.9 + 1e-12]
             ec, ec_sd, s1, s1_sd = [], [], [], []
             for p in phis:
                 i = phis.index(p)
@@ -88,7 +102,7 @@ def main():
 
             color = NET_COLORS[net][si]
             ls, mk = STRATEGY_STYLE[strategy]
-            label = f"{net} {strategy}"
+            label = f"{net} {STRATEGY_NAME[strategy]}"
             h, = axs[0].plot(phis, ec, color=color, linestyle=ls, marker=mk,
                              linewidth=1.8, markersize=5, label=label)
             axs[0].fill_between(phis, np.array(ec) - np.array(ec_sd),
@@ -110,13 +124,15 @@ def main():
     axs[1].set_ylabel(r"$s_1$", fontsize=15)
     axs[1].set_title("Largest component", fontsize=15)
     axs[1].set_ylim(0, 1.05)
+    axs[0].set_xlim(-0.05, 0.95)
+    axs[1].set_xlim(-0.05, 0.95)
 
     for ax, letter in zip(axs, ["a)", "b)"]):
         ax.text(-0.13, 1.06, letter, transform=ax.transAxes, fontsize=16,
                 fontweight="bold", va="top")
         ax.grid(True, alpha=0.3)
 
-    fig.legend(handles, labels, loc="lower center", ncol=3, fontsize=9,
+    fig.legend(handles, labels, loc="lower center", ncol=3, fontsize=11.5,
                frameon=False, bbox_to_anchor=(0.5, -0.02))
     plt.tight_layout(rect=(0, 0.08, 1, 1))
 

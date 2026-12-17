@@ -173,9 +173,8 @@ def rewire(nodes, adj_matrix, opinions, directed=False, search='global', force_r
         search (str): Search strategy - 'global', 'local' or 'community'.
         force_replacement (bool): Whether to force rewiring regardless of satisfaction.
         homo_prob (float): Homophily probability for rewiring (undirected only).
-        alpha (float): Common-neighbour interpolation weight for 'community'
-            (weight = (1-alpha) + alpha*|N(i) cap N(t)|). alpha=1 -> pure
-            common-neighbour. Ignored for other search modes.
+        alpha (float): Retained for API compatibility. The strict community
+            rule uses the raw common-neighbour count and ignores alpha.
     
     Returns:
         tuple: (edges_to_remove, edges_to_add) as arrays of edge coordinates.
@@ -293,11 +292,16 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
         adj_matrix (np.ndarray): Adjacency matrix.
         opinions (np.ndarray): Array of opinions for each node.
         search (str): 'global', 'local' or 'community' search strategy.
+            'local' keeps only distinct non-neighbours reached through at
+            least one neighbour (friends-of-friends), sampled uniformly.
+            'community' keeps only non-neighbours with at least one common
+            neighbour, weighted by the common-neighbour count. Neither 'local'
+            nor 'community' falls back to the other opinion pool or to a
+            uniform global choice when the selected opinion pool is empty.
         force_replacement (bool): Force rewiring even if opinions match.
         homo_prob (float): Probability of rewiring to a node with the same opinion.
-        alpha (float): Common-neighbour interpolation weight for 'community'
-            (weight = (1-alpha) + alpha*|N(i) cap N(t)|). alpha=1 -> pure
-            common-neighbour. Ignored for other search modes.
+        alpha (float): Retained for API compatibility. The strict community
+            rule uses the raw common-neighbour count and ignores alpha.
 
     Returns:
         tuple: (edges_to_remove, edges_to_add)
@@ -352,40 +356,56 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
             candidates_diff = np.array(diff_tmp, dtype=np.int32)
 
     elif search == 'local':
-        same_tmp = []
-        diff_tmp = []
+        # Strict friends-of-friends rule: collect each distinct non-neighbour
+        # reached through at least one neighbour once.  Sampling uniformly
+        # from the deduplicated pool gives every admissible two-hop candidate
+        # the same probability, independently of how many two-hop paths lead
+        # to it.
+        same_flags = np.zeros(n, dtype=np.bool_)
+        diff_flags = np.zeros(n, dtype=np.bool_)
         for nb in current_neighbors:
             neigh_of_nb = np.where(adj_matrix[nb] == 1)[0]
             for node in neigh_of_nb:
                 if node != i and adj_matrix[i, node] == 0:
                     if opinions[node] == target_opinion:
-                        same_tmp.append(node)
+                        same_flags[node] = True
                     else:
-                        diff_tmp.append(node)
+                        diff_flags[node] = True
+        same_tmp = []
+        diff_tmp = []
+        for node in non_neighbors:
+            if same_flags[node]:
+                same_tmp.append(node)
+            elif diff_flags[node]:
+                diff_tmp.append(node)
         if len(same_tmp) > 0:
             candidates_same = np.array(same_tmp, dtype=np.int32)
         if len(diff_tmp) > 0:
             candidates_diff = np.array(diff_tmp, dtype=np.int32)
 
     elif search == 'community':
-        # Weight each non-neighbour t by (1-alpha) + alpha*|N(i) cap N(t)|.
-        # alpha=1 -> pure common-neighbour (community) bias.
+        # Strict structural-similarity rule: only non-neighbours that share
+        # at least one neighbour are admissible.  Weight them by the raw
+        # common-neighbour count.  There is deliberately no global or
+        # other-opinion fallback: if the selected opinion pool is empty, the
+        # rewiring event is a no-op.
         same_tmp = []
         diff_tmp = []
         same_w_tmp = []
         diff_w_tmp = []
         for node in non_neighbors:
-            w = 0.0
+            c = 0.0
             for nb in current_neighbors:
                 if adj_matrix[nb, node] == 1:
-                    w += 1.0
-            w = (1.0 - alpha) + alpha * w
+                    c += 1.0
+            if c == 0.0:
+                continue
             if opinions[node] == target_opinion:
                 same_tmp.append(node)
-                same_w_tmp.append(w)
+                same_w_tmp.append(c)
             else:
                 diff_tmp.append(node)
-                diff_w_tmp.append(w)
+                diff_w_tmp.append(c)
         if len(same_tmp) > 0:
             candidates_same = np.array(same_tmp, dtype=np.int32)
             weights_same = np.array(same_w_tmp, dtype=np.float64)
@@ -404,8 +424,10 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
         candidates = candidates_diff
         weights = weights_diff
 
-    # fallback if empty
+    # Strict local/community rewiring: do not switch opinion pools.
     if len(candidates) == 0:
+        if search == 'community' or search == 'local':
+            return edges_to_remove, edges_to_add
         if len(candidates_same) == 0:
             candidates = candidates_diff
             weights = weights_diff
@@ -449,8 +471,9 @@ def rewire_single_u(i, adj_matrix, opinions, search='global', force_replacement=
                     new_node = candidates[wi]
                     break
         else:
-            # all weights zero (e.g. no shared neighbours): fall back to uniform
-            new_node = candidates[np.random.randint(len(candidates))]
+            # All weights zero cannot occur for strict community candidates,
+            # but keep the event safe.
+            return edges_to_remove, edges_to_add
     else:
         new_node = candidates[np.random.randint(len(candidates))]
     if adj_matrix[i, new_node] == 0 and adj_matrix[new_node, i] == 0:
@@ -1193,7 +1216,7 @@ def calculate_magnetization(opinions):
 @njit
 def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0, 
                 directed=False, force_replacement=True, track=True, ignore=False, n_steps=1000, homo_prob=1.0,
-                conv_check_interval=100, alpha=1.0):
+                conv_check_interval=100, alpha=1.0, seed=-1):
     """
     Main implementation of the Adaptive Voter Model (AVM) with comprehensive metrics.
     
@@ -1211,7 +1234,8 @@ def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0
         adj_matrix (np.ndarray): Adjacency matrix of the network.
         opinions_init (np.ndarray): Initial opinion values for each node.
         steps (int): Maximum number of Monte Carlo simulation steps.
-        search (str): Rewiring strategy - 'global', 'local' or 'community' search for new connections.
+        search (str): Rewiring strategy - 'global', 'local' or 'community'
+            search for new connections.
         phi (float): Probability of rewiring vs. opinion update (range [0,1]).
         directed (bool): Whether the network is directed.
         force_replacement (bool): Whether to force rewiring even when satisfied.
@@ -1221,9 +1245,11 @@ def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0
         homo_prob (float): Homophily probability for rewiring (range [0,1]).
         conv_check_interval (int): Check convergence every this many steps
             (reduces the O(N^2) convergence scan cost; 1 = every step).
-        alpha (float): Common-neighbour interpolation weight for 'community'
-            (weight = (1-alpha) + alpha*|N(i) cap N(t)|). alpha=1 -> pure
-            common-neighbour. Ignored for 'global'/'local'.
+        alpha (float): Retained for API compatibility. The strict community
+            rule uses the raw common-neighbour count and ignores alpha.
+        seed (int): Optional RNG seed for this simulation. Use -1 to keep the
+            current global RNG state. Seeding here makes paired policy runs
+            reproducible.
         
     Returns:
         tuple: Comprehensive simulation results including:
@@ -1244,6 +1270,8 @@ def simulate_jit(adj_matrix, opinions_init, steps=100000, search='global', phi=0
     num_agents = adj_matrix.shape[0]
     num_links = int(np.sum(adj_matrix))
     opinions = opinions_init.copy()  
+    if seed >= 0:
+        np.random.seed(seed)
     thres = np.random.rand(steps)
     
     # Calculate how many measurement points we'll have

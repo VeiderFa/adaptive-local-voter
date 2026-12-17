@@ -29,17 +29,17 @@ from .avm_two_state_v2 import (
 GRAPH_TYPES = ("ER", "WS", "BA", "HK")
 
 
-def build_graph(graph_type, num_agents, k_val):
+def build_graph(graph_type, num_agents, k_val, seed=None):
     """Initialise the network for a given topology and average degree."""
     if graph_type == "WS":
-        graph_initial = nx.watts_strogatz_graph(num_agents, k=k_val, p=0.05)
+        graph_initial = nx.watts_strogatz_graph(num_agents, k=k_val, p=0.05, seed=seed)
     elif graph_type == "ER":
         p_val = k_val / (num_agents - 1)
-        graph_initial = nx.erdos_renyi_graph(num_agents, p=p_val)
+        graph_initial = nx.erdos_renyi_graph(num_agents, p=p_val, seed=seed)
     elif graph_type == "BA":
-        graph_initial = nx.barabasi_albert_graph(num_agents, m=k_val // 2)
+        graph_initial = nx.barabasi_albert_graph(num_agents, m=k_val // 2, seed=seed)
     elif graph_type == "HK":
-        graph_initial = nx.powerlaw_cluster_graph(num_agents, m=k_val // 2, p=1)
+        graph_initial = nx.powerlaw_cluster_graph(num_agents, m=k_val // 2, p=1, seed=seed)
     else:
         raise ValueError("Unsupported graph type.")
     return graph_initial
@@ -59,12 +59,15 @@ def process_single_run_enhanced(
     ignore=True,
     n_steps=100,
     alpha=1.0,
+    seed=None,
 ):
     """Run one simulation with comprehensive metric tracking."""
-    graph_initial = build_graph(graph_type, num_agents, k_val)
+    graph_initial = build_graph(graph_type, num_agents, k_val, seed=seed)
     graph_adj_matrix = nx.to_numpy_array(graph_initial)
 
     opinions_init = np.array([0] * (num_agents // 2) + [1] * (num_agents // 2))
+    if seed is not None:
+        np.random.seed(seed)
     np.random.shuffle(opinions_init)
 
     initial_degrees = np.array([d for n, d in graph_initial.degree()])
@@ -78,6 +81,7 @@ def process_single_run_enhanced(
         steps_val, search_val, phi_i, directed_val, force_val,
         track=True, ignore=ignore, n_steps=n_steps, homo_prob=homo_val,
         conv_check_interval=n_steps, alpha=alpha,
+        seed=-1 if seed is None else int(seed),
     )
 
     (magnetization_diff, adj_matrix_final, opinions_final, convergence_time,
@@ -129,7 +133,7 @@ def process_sweep_aggregation(
     phi_i, homo_i, search_val, num_run, k_val,
     graph_type="WS", num_agents=100, steps_val=1_000_000,
     directed_val=False, force_val=True, ignore=True, n_steps=100,
-    alpha=1.0,
+    alpha=1.0, run_seed_base=None,
 ):
     """Aggregate ``num_run`` realisations for one (phi, homo, search, k)."""
     print(f"Running simulation for phi={phi_i}, homo_prop={homo_i}, k={k_val}")
@@ -138,6 +142,7 @@ def process_sweep_aggregation(
             run_idx, phi_i, search_val, k_val, homo_i, graph_type,
             num_agents, steps_val, directed_val, force_val, ignore, n_steps,
             alpha=alpha,
+            seed=None if run_seed_base is None else int(run_seed_base + run_idx),
         )
         for run_idx in range(num_run)
     ]
@@ -231,6 +236,7 @@ def run_sweep(
     alpha=1.0,
     skip_pure_searches=("community",),
     resume=True,
+    pair_seeds=False,
 ):
     """Run the full parameter sweep and write per-strategy ``.pkl`` files.
 
@@ -246,6 +252,8 @@ def run_sweep(
     """
     if seed is not None:
         np.random.seed(seed)
+    if pair_seeds and seed is None:
+        raise ValueError("pair_seeds=True requires an explicit seed")
     os.makedirs(out_dir, exist_ok=True)
     ckpt_dir = os.path.join(out_dir, "checkpoints")
     os.makedirs(ckpt_dir, exist_ok=True)
@@ -276,6 +284,7 @@ def run_sweep(
                         phi_i, homo_i, search_val, num_run, k_val, graph_type,
                         num_agents, steps_val, directed_val, force_val, ignore, n_steps,
                         alpha=alpha,
+                        run_seed_base=seed if pair_seeds else None,
                     )
                     for phi_i in phi_vals
                 )

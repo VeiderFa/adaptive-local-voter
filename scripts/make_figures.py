@@ -6,11 +6,12 @@ Example
     python scripts/make_figures.py --data-dir data/Sweep_ER_Undirected_Magnetization \
         --network ER --figures all --out figures
 
-The data directory must contain the two files produced by
-``scripts/run_sweep.py``::
+The data directory must contain the pkl files produced by
+``scripts/run_sweep.py``. The canonical sweep has three strategies::
 
     results_global_enhanced_sweep_n100.pkl
     results_local_enhanced_sweep_n100.pkl
+    results_community_enhanced_sweep_n100.pkl
 
 Figure families
 ---------------

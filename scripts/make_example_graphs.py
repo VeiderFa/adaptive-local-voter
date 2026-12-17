@@ -70,13 +70,13 @@ def main():
 
     specs = [
         ("Initial graph", None, None, True),
-        (r"Global $p_g=0.5$", "global", 0.5, False),
-        (r"Local $p_l=0.5$", "local", 0.5, False),
-        (r"Community $p_c=0.5$", "community", 0.5, False),
+        (r"Random $p_g=0.5$", "global", 0.5, False),
+        (r"Social $p_l=0.5$", "local", 0.5, False),
+        (r"Structural-similarity $p_c=0.5$", "community", 0.5, False),
         ("Imitation only", "global", 0.0, True),
-        (r"Global $p_g=1.0$", "global", 1.0, False),
-        (r"Local $p_l=1.0$", "local", 1.0, False),
-        (r"Community $p_c=0.9$", "community", 0.9, False),
+        (r"Random $p_g=1.0$", "global", 1.0, False),
+        (r"Social $p_l=1.0$", "local", 1.0, False),
+        (r"Structural-similarity $p_c=0.9$", "community", 0.9, False),
     ]
 
     fig, axs = plt.subplots(2, 4, figsize=(20, 10))

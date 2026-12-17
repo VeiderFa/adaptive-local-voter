@@ -10,6 +10,7 @@ social (p_l). Bands: +/- 1 s.d. (s1 band estimated from the component-size
 distribution, as in Fig. 6).
 """
 from __future__ import annotations
+import argparse
 import os
 import pickle
 
@@ -19,14 +20,15 @@ import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-DATA = "/home/beany/Documents/PhD/avm_release_staging/release_repo/data"
-OUT = "/home/beany/Documents/PhD/avm_release_staging/release_prep/manuscript_npj"
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+DATA = os.path.join(ROOT, "data")
+OUT = os.path.join(ROOT, "figures")
 N = 100
 K = 4
-HOMO = [1.0, 0.9, 0.7, 0.5]
+HOMO = [1.0, 0.9, 0.8, 0.7, 0.6, 0.5]
 P_VALUES = [0.1, 0.5, 0.9]
 STRATEGIES = [
-    ("global", "Random benchmark", "black", "o", "-"),
+    ("global", "Random", "black", "o", "-"),
     ("community", "Structural-similarity", "#1f5fbf", "s", "--"),
     ("local", "Social", "#c0392b", "^", "-."),
 ]
@@ -54,6 +56,13 @@ def _s1_stats(cell, phi):
 
 
 def main():
+    global DATA, OUT
+    ap = argparse.ArgumentParser(description=__doc__)
+    ap.add_argument("--data-dir", default=DATA, help="directory containing Sweep_WS folders")
+    ap.add_argument("--out", default=OUT, help="output directory")
+    args = ap.parse_args()
+    DATA, OUT = args.data_dir, args.out
+    os.makedirs(OUT, exist_ok=True)
     data = {s: _load(s) for s, *_ in STRATEGIES}
     fig, axs = plt.subplots(2, 3, figsize=(15, 8), sharey="row")
 
@@ -80,9 +89,11 @@ def main():
                                    alpha=0.15, linewidth=0)
 
         axs[0, j].set_title(rf"$p = {p}$", fontsize=14)
-        axs[1, j].set_xlabel(r"user homophily $p_h$", fontsize=13)
+        axs[1, j].set_xlabel(r"homophily $p_h$", fontsize=13)
         for ax in (axs[0, j], axs[1, j]):
             ax.invert_xaxis()
+            ax.set_xticks(HOMO)
+            ax.set_xticklabels([f"{h:.1f}" for h in HOMO])
             ax.grid(True, alpha=0.3)
             ax.tick_params(labelsize=11)
 

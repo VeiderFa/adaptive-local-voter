@@ -32,11 +32,17 @@ def main():
     ap.add_argument("--num-agents", type=int, default=100)
     ap.add_argument("--num-run", type=int, default=100)
     ap.add_argument("--homo-list", type=float, nargs="+", default=[1.0])
+    ap.add_argument("--k-list", type=int, nargs="+", default=None,
+                    help="average degrees to sweep (default: manuscript grid)")
+    ap.add_argument("--phi-list", type=float, nargs="+", default=None,
+                    help="rewiring probabilities to sweep (default: manuscript grid)")
     ap.add_argument("--steps", type=int, default=1_000_000)
     ap.add_argument("--n-steps", type=int, default=100)
     ap.add_argument("--n-jobs", type=int, default=5)
     ap.add_argument("--seed", type=int, default=None,
                     help="optional RNG seed; the paper run was unseeded")
+    ap.add_argument("--pair-seeds", action="store_true",
+                    help="use the same graph/opinion/event seed per run across policies")
     ap.add_argument("--alpha", type=float, default=1.0,
                     help="common-neighbour weight for community rewiring (default 1.0)")
     ap.add_argument("--search-list", nargs="+", default=["global", "local", "community"],
@@ -55,7 +61,8 @@ def main():
     else:
         kwargs = dict(
             num_agents=args.num_agents, num_run=args.num_run,
-            k_val_list=MANUSCRIPT_K, phi_list=MANUSCRIPT_PHI,
+            k_val_list=tuple(args.k_list) if args.k_list else MANUSCRIPT_K,
+            phi_list=tuple(args.phi_list) if args.phi_list else MANUSCRIPT_PHI,
             homo_list=tuple(args.homo_list), steps_val=args.steps,
             n_steps=args.n_steps, n_jobs=args.n_jobs,
         )
@@ -65,6 +72,7 @@ def main():
         alpha=args.alpha,
         search_val_list=tuple(args.search_list),
         skip_pure_searches=tuple(args.skip_pure),
+        pair_seeds=args.pair_seeds,
         **kwargs,
     )
     print(f"\nSaved results to {args.out}")

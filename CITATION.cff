@@ -1,6 +1,6 @@
 cff-version: 1.2.0
-message: "If you use this code, please cite the manuscript and the archived release."
-title: "Adaptive Voter Model: reproduction code for 'How Recommendation Algorithms Shape Social Networks'"
+message: "If you use this code or data, please cite the associated manuscript and the archived release."
+title: "Adaptive Voter Model: reproduction code for social-media recommendation, polarization and fragmentation"
 type: software
 authors:
   - family-names: Veider
@@ -13,27 +13,16 @@ authors:
   - family-names: Tang
     given-names: Bao Quoc
     affiliation: "Department of Mathematics and Scientific Computing, University of Graz, Austria"
-version: "1.0.0"
-date-released: "2026-10-05"
+version: "2.0.0"
+date-released: "2026-12-18"
 license: MIT
 repository-code: "https://github.com/VeiderFa/adaptive-local-voter"
-doi: 10.5281/zenodo.23193665
+doi: 10.5281/zenodo.23193500
 keywords:
   - adaptive voter model
+  - recommendation algorithms
   - opinion dynamics
   - polarization
   - echo chambers
   - homophily
   - complex networks
-preferred-citation:
-  type: article
-  title: "How Recommendation Algorithms Shape Social Networks: An Adaptive Voter Model Approach"
-  authors:
-    - family-names: Veider
-      given-names: Fabian
-    - family-names: Jäger
-      given-names: Georg
-    - family-names: Tang
-      given-names: Bao Quoc
-  journal: "npj Complexity"
-  year: 2026
